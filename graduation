@@ -1,0 +1,513 @@
+import React, { useState, useRef, useEffect } from 'react';
+import { MapPin, Calendar, Clock, Phone, Volume2, VolumeX, Music, ArrowLeft, PawPrint, ExternalLink, ZoomIn, X, Check, Copy, UserPlus, Users, Eye, Lock, LogOut, KeyRound, PlayCircle } from 'lucide-react';
+import { initializeApp } from "firebase/app";
+import { getAuth, signInAnonymously, onAuthStateChanged, signInWithCustomToken } from "firebase/auth";
+import { getFirestore, collection, addDoc, doc, updateDoc, onSnapshot, serverTimestamp, query, orderBy, getDoc } from "firebase/firestore";
+
+// --- FIREBASE CONFIGURATION ---
+const firebaseConfig = JSON.parse(__firebase_config || '{}');
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+
+// --- HELPER COMPONENTS ---
+const FallingPaws = () => {
+  const paws = Array.from({ length: 15 }).map((_, i) => ({
+    id: i,
+    left: `${Math.random() * 100}%`,
+    animationDuration: `${5 + Math.random() * 10}s`,
+    animationDelay: `${Math.random() * 5}s`,
+    opacity: 0.1 + Math.random() * 0.3,
+    size: 20 + Math.random() * 30,
+  }));
+
+  return (
+    <div className="absolute inset-0 pointer-events-none overflow-hidden z-0">
+      {paws.map((paw) => (
+        <div key={paw.id} className="absolute top-[-50px] text-orange-300 animate-fall" style={{ left: paw.left, animationDuration: paw.animationDuration, animationDelay: paw.animationDelay, opacity: paw.opacity, fontSize: `${paw.size}px`, }}>
+          <PawPrint fill="currentColor" />
+        </div>
+      ))}
+      <style>{`
+        @keyframes fall {
+          0% { transform: translateY(-50px) rotate(0deg); }
+          100% { transform: translateY(110vh) rotate(360deg); }
+        }
+        .animate-fall { animation-name: fall; animation-timing-function: linear; animation-iteration-count: infinite; }
+        .animate-fade-in { animation: fadeIn 0.3s ease-out; }
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+      `}</style>
+    </div>
+  );
+};
+
+// Component Modal Nhập Mật Khẩu
+const PasswordModal = ({ onClose, onSuccess }) => {
+  const [pass, setPass] = useState("");
+  const [error, setError] = useState(false);
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    if (pass === "71h3n") {
+      onSuccess();
+    } else {
+      setError(true);
+      setPass("");
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in">
+      <div className="bg-white rounded-2xl p-6 w-full max-w-sm relative shadow-2xl border-2 border-orange-100">
+        <button 
+          onClick={onClose} 
+          className="absolute top-4 right-4 text-gray-400 hover:text-gray-600 transition-colors"
+        >
+          <X size={24} />
+        </button>
+        
+        <div className="text-center mb-6">
+          <div className="w-16 h-16 bg-orange-100 rounded-full flex items-center justify-center mx-auto mb-3">
+             <KeyRound size={32} className="text-orange-500" />
+          </div>
+          <h3 className="text-xl font-bold text-gray-800">Admin Access</h3>
+          <p className="text-sm text-gray-500">Vui lòng nhập mật khẩu để tiếp tục</p>
+        </div>
+
+        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+          <div>
+            <input
+              type="password"
+              autoFocus
+              value={pass}
+              onChange={(e) => {setPass(e.target.value); setError(false);}}
+              placeholder="Nhập mật mã..."
+              className={`w-full px-4 py-3 border rounded-xl focus:outline-none focus:ring-2 transition-all font-bold tracking-widest ${error ? 'border-red-500 focus:ring-red-200 bg-red-50' : 'border-gray-300 focus:ring-orange-500 bg-gray-50'}`}
+            />
+            {error && <p className="text-red-500 text-xs mt-2 font-medium text-center animate-pulse">Mật khẩu không đúng!</p>}
+          </div>
+          <button 
+            type="submit" 
+            className="bg-gradient-to-r from-orange-500 to-orange-600 text-white py-3 rounded-xl font-bold hover:shadow-lg hover:shadow-orange-500/30 transition-all active:scale-95"
+          >
+            Mở Khóa
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+};
+
+
+// --- MAIN APP COMPONENT ---
+export default function App() {
+  const [user, setUser] = useState(null);
+  const [mode, setMode] = useState('guest'); // 'guest' or 'admin'
+  const [guestId, setGuestId] = useState(null);
+  const [showLogin, setShowLogin] = useState(false); 
+
+  // 1. Initialize Auth
+  useEffect(() => {
+    const initAuth = async () => {
+      if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+        await signInWithCustomToken(auth, __initial_auth_token);
+      } else {
+        await signInAnonymously(auth);
+      }
+    };
+    initAuth();
+    const unsubscribe = onAuthStateChanged(auth, (u) => setUser(u));
+    
+    // Check URL params only on mount
+    const params = new URLSearchParams(window.location.search);
+    const modeParam = params.get('mode');
+    const idParam = params.get('id');
+
+    if (modeParam === 'admin') {
+      setShowLogin(true);
+    }
+    if (idParam) setGuestId(idParam);
+
+    return () => unsubscribe();
+  }, []);
+
+  if (!user) return <div className="min-h-screen bg-orange-50 flex items-center justify-center text-orange-600 font-bold">Đang tải dữ liệu...</div>;
+
+  return (
+    <>
+      {showLogin && (
+        <PasswordModal 
+          onClose={() => setShowLogin(false)}
+          onSuccess={() => {
+            setShowLogin(false);
+            setMode('admin');
+          }}
+        />
+      )}
+
+      {mode === 'admin' ? (
+        <AdminDashboard 
+          user={user} 
+          onExit={() => setMode('guest')} 
+          onPreviewGuest={(id) => {
+             setGuestId(id);
+             setMode('guest');
+          }}
+        />
+      ) : (
+        <InvitationCard 
+          user={user} 
+          guestId={guestId} 
+          onOpenAdmin={() => setShowLogin(true)} 
+        />
+      )}
+    </>
+  );
+}
+
+// --- ADMIN DASHBOARD COMPONENT ---
+function AdminDashboard({ user, onExit, onPreviewGuest }) {
+  const [guests, setGuests] = useState([]);
+  const [newName, setNewName] = useState("");
+  const [copySuccess, setCopySuccess] = useState(null);
+
+  useEffect(() => {
+    if (!user) return;
+    const q = collection(db, 'artifacts', appId, 'public', 'data', 'guests');
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const guestsData = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      guestsData.sort((a, b) => (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0));
+      setGuests(guestsData);
+    }, (error) => console.error("Error fetching guests:", error));
+    return () => unsubscribe();
+  }, [user]);
+
+  const handleAddGuest = async (e) => {
+    e.preventDefault();
+    if (!newName.trim()) return;
+    try {
+      await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'guests'), {
+        name: newName,
+        status: 'invited',
+        createdAt: serverTimestamp()
+      });
+      setNewName("");
+    } catch (err) {
+      console.error("Error adding guest:", err);
+    }
+  };
+
+  const copyToClipboard = (id) => {
+    // Lấy origin và pathname để tạo link chuẩn hơn
+    const baseUrl = window.location.origin + window.location.pathname;
+    const link = `${baseUrl}?id=${id}`;
+
+    const textArea = document.createElement("textarea");
+    textArea.value = link;
+    textArea.style.position = "fixed";
+    textArea.style.left = "-9999px";
+    textArea.style.top = "0";
+    document.body.appendChild(textArea);
+    textArea.focus();
+    textArea.select();
+
+    try {
+      const successful = document.execCommand('copy');
+      if (successful) {
+        setCopySuccess(id);
+        setTimeout(() => setCopySuccess(null), 2000);
+      } else {
+        window.prompt("Link của khách (Copy thủ công):", link);
+      }
+    } catch (err) {
+      window.prompt("Link của khách (Copy thủ công):", link);
+    }
+    document.body.removeChild(textArea);
+  };
+
+  const getStatusBadge = (status) => {
+    switch(status) {
+      case 'confirmed': return <span className="bg-green-100 text-green-700 px-2 py-1 rounded-full text-xs font-bold flex items-center gap-1"><Check size={12}/> Tham gia</span>;
+      case 'viewed': return <span className="bg-blue-100 text-blue-700 px-2 py-1 rounded-full text-xs font-bold flex items-center gap-1"><Eye size={12}/> Đã xem</span>;
+      default: return <span className="bg-gray-100 text-gray-500 px-2 py-1 rounded-full text-xs font-bold">Đã gửi</span>;
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-gray-50 p-4 font-sans">
+      <div className="max-w-2xl mx-auto">
+        <div className="bg-white rounded-2xl shadow-xl p-6 mb-6 border-t-4 border-orange-500 relative">
+          <button 
+            onClick={onExit}
+            className="absolute top-4 right-4 text-gray-400 hover:text-red-500 transition-colors flex items-center gap-1 text-xs font-bold"
+          >
+            <LogOut size={16} /> Thoát Admin
+          </button>
+          
+          <h1 className="text-2xl font-bold text-gray-800 mb-2 flex items-center gap-2">
+            <Users className="text-orange-500"/> Quản Lý Khách Mời
+          </h1>
+          <p className="text-sm text-gray-500 mb-6">Tạo tên khách mời. Lưu ý: Link copy chỉ hoạt động khi bạn đã public web.</p>
+          
+          <form onSubmit={handleAddGuest} className="flex gap-2">
+            <input 
+              type="text" 
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder="Nhập tên khách (VD: Bạn Lan)"
+              className="flex-1 px-4 py-3 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-orange-500"
+            />
+            <button type="submit" className="bg-orange-500 text-white px-6 py-3 rounded-xl font-bold hover:bg-orange-600 transition flex items-center gap-2 shrink-0">
+              <UserPlus size={20}/> Thêm
+            </button>
+          </form>
+        </div>
+
+        <div className="bg-white rounded-2xl shadow-lg overflow-hidden">
+          {guests.length === 0 ? (
+            <div className="p-8 text-center text-gray-400">Chưa có khách mời nào.</div>
+          ) : (
+            <div className="divide-y divide-gray-100">
+              {guests.map(guest => (
+                <div key={guest.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between hover:bg-orange-50 transition gap-3">
+                  <div>
+                    <h3 className="font-bold text-lg text-gray-800">{guest.name}</h3>
+                    <div className="mt-1">{getStatusBadge(guest.status)}</div>
+                  </div>
+                  
+                  <div className="flex items-center gap-2">
+                     {/* Nút Xem Thử Mới */}
+                     <button
+                       onClick={() => onPreviewGuest(guest.id)}
+                       className="flex items-center gap-1 px-3 py-2 bg-blue-50 text-blue-600 hover:bg-blue-100 rounded-lg text-xs font-bold transition"
+                       title="Xem thiệp của người này"
+                     >
+                        <PlayCircle size={16} /> Xem
+                     </button>
+
+                     <button 
+                       onClick={() => copyToClipboard(guest.id)}
+                       className={`flex items-center gap-1 px-3 py-2 rounded-lg text-xs font-bold transition min-w-[100px] justify-center ${copySuccess === guest.id ? 'bg-green-500 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}
+                     >
+                       {copySuccess === guest.id ? <Check size={16}/> : <Copy size={16}/>}
+                       {copySuccess === guest.id ? "Đã chép!" : "Copy Link"}
+                     </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// --- INVITATION CARD COMPONENT (Khách) ---
+function InvitationCard({ user, guestId, onOpenAdmin }) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [guestName, setGuestName] = useState("");
+  const [guestStatus, setGuestStatus] = useState("invited");
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isMapZoomed, setIsMapZoomed] = useState(false);
+  const audioRef = useRef(null);
+
+  // Load guest info
+  useEffect(() => {
+    if (!user) return;
+    
+    // Reset state khi ID thay đổi (quan trọng khi preview nhiều người)
+    setIsOpen(false);
+    
+    if (guestId) {
+      const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'guests', guestId);
+      
+      const unsubscribe = onSnapshot(docRef, (docSnap) => {
+        if (docSnap.exists()) {
+          const data = docSnap.data();
+          setGuestName(data.name);
+          setGuestStatus(data.status);
+          
+          // Chỉ update viewed nếu đang ở chế độ mời và không phải là admin đang test (logic đơn giản hóa)
+          // Ở đây ta cứ update để test chức năng
+          if (data.status === 'invited') {
+             updateDoc(docRef, { status: 'viewed' }).catch(err => console.log("Update view err", err));
+          }
+        } else {
+          setGuestName("Khách Mời"); 
+        }
+      }, (err) => console.log("Fetch guest err", err));
+      return () => unsubscribe();
+    } else {
+      const params = new URLSearchParams(window.location.search);
+      const name = params.get('name');
+      setGuestName(name ? name : "Người Bạn Quý Mến");
+    }
+  }, [user, guestId]);
+
+  const handleConfirm = async () => {
+    if (guestId) {
+       try {
+         const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'guests', guestId);
+         await updateDoc(docRef, { status: 'confirmed' });
+       } catch (err) {
+         console.error("Error confirming:", err);
+       }
+    } else {
+       setGuestStatus('confirmed');
+    }
+  };
+
+  const handleOpen = () => {
+    setIsOpen(true);
+    if (audioRef.current && !isPlaying) {
+      audioRef.current.play().then(() => setIsPlaying(true)).catch(e => console.log("Autoplay blocked", e));
+    }
+  };
+  const handleClose = () => setIsOpen(false);
+  const toggleMusic = () => {
+    if (audioRef.current) {
+      if (isPlaying) audioRef.current.pause(); else audioRef.current.play();
+      setIsPlaying(!isPlaying);
+    }
+  };
+
+  // Resources
+  const graduateImage = "https://trello.com/1/cards/69631f06bd92aaa12c401a5d/attachments/696320174827511fe39dc0cf/download/image.png"; 
+  const mapImage = "https://trello.com/1/cards/69631f06bd92aaa12c401a5d/attachments/69631fee7389b9ad77c6eb9a/download/image.png";
+  const audioSrc = "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3"; 
+
+  return (
+    <div className="min-h-screen bg-orange-50 flex items-center justify-center p-4 font-sans overflow-hidden relative">
+      <FallingPaws />
+      <div className="absolute inset-0 opacity-20 pointer-events-none z-0">
+         <div className="absolute top-0 left-0 w-full h-full bg-gradient-to-br from-orange-100 to-yellow-50"></div>
+      </div>
+      <audio ref={audioRef} src={audioSrc} loop />
+
+      {/* ADMIN TOGGLE BUTTON */}
+      <button 
+        onClick={onOpenAdmin}
+        className="fixed bottom-3 left-3 z-50 p-2 text-orange-300 hover:text-orange-600 transition-all opacity-40 hover:opacity-100 active:scale-90"
+        title="Admin Dashboard"
+      >
+        <Lock size={16} />
+      </button>
+
+      {/* Modal Zoom Map */}
+      {isMapZoomed && (
+        <div className="fixed inset-0 z-[60] bg-black/90 backdrop-blur-sm flex items-center justify-center p-2 animate-fade-in" onClick={() => setIsMapZoomed(false)}>
+          <div className="relative w-full h-full max-w-4xl flex items-center justify-center">
+             <img src={mapImage} alt="Map Zoom" className="max-w-full max-h-full object-contain rounded-lg shadow-2xl"/>
+             <button className="absolute top-4 right-4 bg-white/20 hover:bg-white/40 text-white p-2 rounded-full backdrop-blur-md" onClick={() => setIsMapZoomed(false)}><X size={24} /></button>
+          </div>
+        </div>
+      )}
+
+      {/* Music Control */}
+      {isOpen && (
+        <button onClick={toggleMusic} className="fixed top-4 right-4 z-50 bg-orange-500/90 backdrop-blur-md p-3 rounded-full text-white hover:bg-orange-600 transition-all shadow-lg border-2 border-white/30 active:scale-90">
+          {isPlaying ? <Volume2 size={24} /> : <VolumeX size={24} />}
+        </button>
+      )}
+
+      <div className="relative w-full max-w-md h-[720px] transition-all duration-700 z-10 perspective-1000">
+        
+        {/* === FRONT (COVER) === */}
+        <div className={`absolute inset-0 bg-white rounded-[40px] shadow-2xl overflow-hidden flex flex-col z-20 transition-all duration-700 ease-[cubic-bezier(0.4,0,0.2,1)] origin-bottom border-[8px] border-white ${isOpen ? 'opacity-0 translate-y-[-120%] pointer-events-none rotate-6 scale-90' : 'opacity-100 translate-y-0 rotate-0 scale-100'}`}>
+          <div className="h-[62%] w-full relative overflow-hidden">
+            <img src={graduateImage} alt="Graduate" className="w-full h-full object-cover transform hover:scale-105 transition-transform duration-1000"/>
+            <div className="absolute inset-0 bg-gradient-to-t from-orange-900/90 via-transparent to-transparent"></div>
+            <div className="absolute bottom-0 left-0 right-0 p-8 text-center text-white">
+               <div className="inline-flex items-center gap-2 border border-orange-200/40 px-4 py-1.5 rounded-full mb-4 backdrop-blur-md bg-white/10">
+                 <PawPrint size={12} className="text-yellow-300" />
+                 <p className="text-[10px] tracking-[0.2em] font-bold text-white uppercase">Graduation Party</p>
+                 <PawPrint size={12} className="text-yellow-300" />
+               </div>
+               <h1 className="text-4xl font-extrabold uppercase tracking-wide text-white drop-shadow-lg mb-2 leading-none">Lễ Tốt Nghiệp</h1>
+               <p className="text-xs tracking-[0.3em] opacity-90 uppercase font-medium text-orange-100">Class of 2026</p>
+            </div>
+          </div>
+          <div className="flex-1 bg-white relative flex flex-col items-center justify-start pt-10 px-6 text-center">
+             <div className="absolute -top-8 left-1/2 -translate-x-1/2 bg-orange-500 p-4 rounded-full shadow-xl border-[6px] border-white">
+                <Music size={28} className="text-white animate-pulse" />
+             </div>
+             <div className="space-y-1">
+               <p className="text-gray-400 text-sm font-medium uppercase tracking-wider">Trân trọng kính mời</p>
+               <h2 className="text-3xl font-bold text-gray-800 break-words w-full leading-tight py-2">{guestName}</h2>
+             </div>
+             <div className="w-12 h-1 bg-orange-200 rounded-full my-4"></div>
+             <button onClick={handleOpen} className="w-full mt-auto mb-8 group relative flex items-center justify-between px-2 py-2 bg-gray-900 rounded-full hover:bg-orange-600 transition-all duration-300 shadow-xl hover:shadow-orange-500/40 active:scale-95">
+                <div className="bg-white text-gray-900 w-10 h-10 rounded-full flex items-center justify-center font-bold">
+                   <ArrowLeft size={20} className="rotate-180 group-hover:text-orange-600 transition-colors" />
+                </div>
+                <span className="flex-1 text-center text-white font-bold uppercase tracking-wider text-sm pr-4">Mở Thiệp Ngay</span>
+             </button>
+          </div>
+        </div>
+
+        {/* === BACK (DETAILS) === */}
+        <div className={`absolute inset-0 bg-white rounded-[40px] shadow-2xl overflow-hidden flex flex-col z-10 transition-all duration-700 border-[8px] border-white ${isOpen ? 'scale-100 opacity-100' : 'scale-95 opacity-50'}`}>
+           <div className="bg-orange-500 text-white p-6 pb-8 relative shrink-0 rounded-b-[30px] z-20 shadow-lg">
+              <button onClick={handleClose} className="absolute top-6 left-6 p-2 bg-white/20 hover:bg-white/30 rounded-full backdrop-blur transition-all active:scale-90" title="Quay lại"><ArrowLeft size={20} color="white" /></button>
+              <div className="text-center mt-2">
+                <h2 className="text-xl font-bold uppercase tracking-wide">Nguyễn Khánh Huyền</h2>
+                <p className="text-[10px] opacity-90 uppercase tracking-[0.2em] font-medium mt-1">HUTECH University</p>
+              </div>
+              <div className="absolute -bottom-12 left-6 right-6 bg-white text-gray-800 p-4 rounded-2xl shadow-xl flex items-center justify-between border border-gray-100">
+                  <div className="flex flex-col items-center w-1/2 border-r border-gray-100">
+                    <p className="text-xs text-gray-400 font-bold uppercase mb-1">Ngày</p>
+                    <div className="flex items-center gap-1 text-orange-600 font-bold"><Calendar size={16} /><span>17/01/26</span></div>
+                  </div>
+                  <div className="flex flex-col items-center w-1/2">
+                    <p className="text-xs text-gray-400 font-bold uppercase mb-1">Giờ</p>
+                    <div className="flex items-center gap-1 text-orange-600 font-bold"><Clock size={16} /><span>09:30 AM</span></div>
+                  </div>
+              </div>
+           </div>
+
+           <div className="flex-1 bg-gray-50 pt-16 px-6 pb-4 flex flex-col overflow-hidden">
+              <div className="flex items-center justify-between mb-3 px-1">
+                 <div className="flex items-center gap-2 text-gray-700"><MapPin size={18} className="text-orange-500 fill-orange-500" /><span className="font-bold text-sm">Khu E - HUTECH</span></div>
+                 <a href="https://maps.app.goo.gl/xxx" target="_blank" rel="noreferrer" className="text-[10px] flex items-center gap-1 text-blue-600 font-bold hover:underline">Mở Google Maps <ExternalLink size={10} /></a>
+              </div>
+              
+              <div className="flex-1 w-full bg-white rounded-2xl border-2 border-orange-100 shadow-inner relative overflow-hidden group cursor-pointer hover:border-orange-300 transition-colors" onClick={() => setIsMapZoomed(true)}>
+                 <img src={mapImage} alt="Map" className="w-full h-full object-contain p-1"/>
+                 <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors flex items-center justify-center">
+                    <div className="bg-white/90 text-orange-600 px-4 py-2 rounded-full shadow-lg transform scale-90 opacity-0 group-hover:scale-100 group-hover:opacity-100 transition-all flex items-center gap-2"><ZoomIn size={16} /><span className="text-xs font-bold">Bấm để phóng to</span></div>
+                 </div>
+              </div>
+              
+              {/* BUTTON XÁC NHẬN THAM GIA */}
+              <div className="mt-3 px-2">
+                 {guestStatus === 'confirmed' ? (
+                   <button disabled className="w-full py-2.5 bg-green-100 text-green-700 rounded-xl font-bold flex items-center justify-center gap-2 cursor-default border border-green-200">
+                     <Check size={18} /> Bạn Đã Xác Nhận Tham Gia
+                   </button>
+                 ) : (
+                   <button 
+                     onClick={handleConfirm}
+                     className="w-full py-2.5 bg-orange-500 text-white rounded-xl font-bold flex items-center justify-center gap-2 shadow-md hover:bg-orange-600 active:scale-95 transition-all"
+                   >
+                     <Check size={18} /> Xác Nhận Sẽ Tham Gia
+                   </button>
+                 )}
+              </div>
+           </div>
+
+           <div className="bg-white p-4 border-t border-gray-100 shrink-0 z-20">
+              <a href="tel:0332409003" className="w-full flex items-center justify-center gap-3 bg-gradient-to-r from-green-500 to-green-600 text-white py-3 rounded-xl hover:shadow-lg hover:shadow-green-500/30 transition-all active:scale-95 group">
+                <div className="bg-white/20 p-1.5 rounded-full"><Phone size={18} fill="currentColor" className="animate-pulse" /></div>
+                <div className="flex flex-col items-start leading-none">
+                  <span className="text-[10px] uppercase opacity-90 font-bold tracking-wider">Hỗ trợ đường đi</span>
+                  <span className="font-bold text-md">Gọi Hiệp: 0332 409 003</span>
+                </div>
+              </a>
+           </div>
+        </div>
+      </div>
+    </div>
+  );
+}
